@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<!--
+	NOTES:
+	1. All tokens are represented by '$' sign in the template.
+	2. You can write your code only wherever mentioned.
+	3. All occurrences of existing tokens will be replaced by their appropriate values.
+	4. Blank lines will be removed automatically.
+	5. Remove unnecessary comments before creating your template.
+-->
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="authoring-tool" content="Adobe_Animate_CC">
+<title>sim_oscilloscope</title>
+<!-- write your code here -->
+<style>
+  #animation_container, #_preload_div_ {
+	position:absolute;
+	margin:auto;
+	left:0;right:0;
+	top:0;bottom:0;
+  }
+</style>
+<script src="libs/1.3.2/createjs.js"></script>
+<script src="libs/1.0.0/soundjs.min.js"></script>
+<script src="sim_oscilloscope.js"></script>
+
+<script>
+// Global Scripts
+	var TwoDC = false;
+var TwoLFG = false;
+var LFGDC = true;
+var dragy1 = false;
+var dragy2 = false;
+var dragx = false;
+var	dragi = false;
+var CHI = true;
+var CHII = false;
+var DUAL = false;
+////////////////////////////////
+var dcon1Flag = false;
+////////////////////////////////
+var dcon2Flag = false;
+////////////////////////////////
+var lfgon1Flag = false;
+var sinusoidalFlag1 = true;
+var triangularFlag1 = false;
+var squareFlag1 = false;
+var mobileFlag = false;
+////////////////////////////////
+var lfgon2Flag = false;
+var sinusoidalFlag2 = true;
+var triangularFlag2 = false;
+var squareFlag2 = false;
+////////////////////////////////
+var osconFlag = false;
+var inv1Flag = false;
+var inv2Flag = false;
+var sweepFlag = true;
+var cstate1 = "DC";
+var cstate2 = "DC";
+////////////////////////////////
+var DCV1 = 0.0;
+var DCV2 = 0.0;
+var ACVolt1 = 1.0;
+var ACVolt2 = 1.0;
+var Freq1 = 250;
+var Freq2 = 250;
+var dcsh1 = 0.0;
+var dcsh2 = 0.0;
+var sigType = "";
+var freqFactor1 = 1;
+var freqFactor2 = 1;
+var ypo1 = 0.0;
+var ypo2 = 0.0;
+var xpo = 0.0;
+var inten = 1;
+var chscale1 = 1;
+var chscale2 = 1;
+var timescale = 1;
+////////////////////////////////
+if (navigator.userAgent.match(/Android/i) || navigator.userAgent.match(/iPhone/i)){
+	mobileFlag = true;
+} else {
+	mobileFlag = false;
+}</script>
+<script>
+var canvas, stage, exportRoot, anim_container, dom_overlay_container, fnStartAnimation;
+function init() {
+	canvas = document.getElementById("canvas");
+	anim_container = document.getElementById("animation_container");
+	dom_overlay_container = document.getElementById("dom_overlay_container");
+	var comp=AdobeAn.getComposition("44D5321C40549E45A7D5B8821944D0B1");
+	var lib=comp.getLibrary();
+	var loader = new createjs.LoadQueue(false);
+	loader.addEventListener("fileload", function(evt){handleFileLoad(evt,comp)});
+	loader.addEventListener("complete", function(evt){handleComplete(evt,comp)});
+	var lib=comp.getLibrary();
+	loader.loadManifest(lib.properties.manifest);
+}
+function handleFileLoad(evt, comp) {
+	var images=comp.getImages();	
+	if (evt && (evt.item.type == "image")) { images[evt.item.id] = evt.result; }	
+}
+function handleComplete(evt,comp) {
+	//This function is always called, irrespective of the content. You can use the variable "stage" after it is created in token create_stage.
+	var lib=comp.getLibrary();
+	var ss=comp.getSpriteSheet();
+	var queue = evt.target;
+	var ssMetadata = lib.ssMetadata;
+	for(i=0; i<ssMetadata.length; i++) {
+		ss[ssMetadata[i].name] = new createjs.SpriteSheet( {"images": [queue.getResult(ssMetadata[i].name)], "frames": ssMetadata[i].frames} )
+	}
+	var preloaderDiv = document.getElementById("_preload_div_");
+	preloaderDiv.style.display = 'none';
+	canvas.style.display = 'block';
+	exportRoot = new lib.sim_oscilloscope();
+	stage = new lib.Stage(canvas);
+	stage.enableMouseOver();
+	createjs.Touch.enable(stage);
+	stage.mouseMoveOutside = true;
+	stage.preventSelection = true;
+	//Registers the "tick" event listener.
+	fnStartAnimation = function() {
+		stage.addChild(exportRoot);
+		createjs.Ticker.framerate = lib.properties.fps;
+		createjs.Ticker.addEventListener("tick", stage);
+	}	    
+	//Code to support hidpi screens and responsive scaling.
+	AdobeAn.makeResponsive(true,'both',true,1,[canvas,preloaderDiv,anim_container,dom_overlay_container]);	
+	AdobeAn.compositionLoaded(lib.properties.id);
+	fnStartAnimation();
+}
+</script>
+<script>
+window.addEventListener("load", () => {
+
+  // ---------- CIBLES ----------
+  const target = {
+    waveform: "sin",      // "sin" | "tri" | "square"
+    freqHz: 50,           // Hz
+    ampV: 2.0,            // V (selon la simu, ici on compare à ACVolt1)
+    offsetV: 1.0          // V (dcsh1)
+  };
+
+  // ---------- TOLERANCES ----------
+  const tol = {
+    freqHz: 2,            // ±2 Hz
+    ampV: 0.3,            // ±0.3 V
+    offsetV: 0.3          // ±0.3 V
+  };
+
+  // ---------- UTILS ----------
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const fmt = (x, d=2) => Number.isFinite(x) ? x.toFixed(d) : "?";
+
+  function rangeOK(val, tgt, t) {
+    const min = tgt - t;
+    const max = tgt + t;
+    const ok = Number.isFinite(val) && val >= min && val <= max;
+    return { ok, min, max, tgt, val };
+  }
+
+  function waveformFromFlags() {
+    if (window.triangularFlag1) return "tri";
+    if (window.squareFlag1) return "square";
+    return "sin";
+  }
+
+  function barHTML(val, min, max) {
+    // barre simple : position relative de val dans [min,max] (avec marge)
+    const span = (max - min) || 1;
+    const p = clamp((val - min) / span, 0, 1);
+    const pct = Math.round(p * 100);
+    return `
+      <div style="height:8px;background:rgba(255,255,255,.15);border-radius:999px;overflow:hidden;margin-top:6px;">
+        <div style="height:100%;width:${pct}%;background:rgba(80,200,120,.9);"></div>
+      </div>
+    `;
+  }
+
+  function line(label, unit, res) {
+    const { ok, tgt, min, max, val } = res;
+    const badge = ok ? "✅" : "❌";
+    return `
+      <div style="margin:6px 0;">
+        <div style="display:flex;justify-content:space-between;gap:10px;">
+          <div><b>${label}</b></div>
+          <div>${badge}</div>
+        </div>
+
+        <div style="opacity:.9;">
+          cible: <b>${fmt(tgt)} ${unit}</b> ± ${fmt((max-min)/2)} → 
+          <span style="white-space:nowrap;"><b>${fmt(min)} ≤ ${label} ≤ ${fmt(max)} ${unit}</b></span>
+        </div>
+
+        <div>
+          mesuré: <b>${fmt(val)} ${unit}</b>
+        </div>
+
+        ${Number.isFinite(val) ? barHTML(val, min, max) : ""}
+      </div>
+    `;
+  }
+
+  // ---------- HUD ----------
+  const hud = document.createElement("div");
+  hud.style.position = "fixed";
+  hud.style.right = "12px";
+  hud.style.top = "12px";
+  hud.style.zIndex = "999999";
+  hud.style.background = "rgba(0,0,0,.78)";
+  hud.style.color = "#fff";
+  hud.style.padding = "12px 14px";
+  hud.style.fontFamily = "system-ui, Arial";
+  hud.style.fontSize = "14px";
+  hud.style.borderRadius = "12px";
+  hud.style.maxWidth = "420px";
+  hud.style.lineHeight = "1.25";
+  document.body.appendChild(hud);
+
+  function render() {
+    const wf = waveformFromFlags();
+
+    const f = Number(window.Freq1);
+    const amp = Number(window.ACVolt1);
+    const off = Number(window.dcsh1); // ✅ offset confirmé
+
+    const okWf = (wf === target.waveform);
+
+    const rF = rangeOK(f,   target.freqHz,  tol.freqHz);
+    const rA = rangeOK(amp, target.ampV,    tol.ampV);
+    const rO = rangeOK(off, target.offsetV, tol.offsetV);
+
+    const okAll = okWf && rF.ok && rA.ok && rO.ok;
+
+    hud.innerHTML = `
+      <div style="font-weight:900;font-size:16px;">🎮 Mission : régler GBF + oscillo</div>
+      <div style="margin-top:6px;">
+        Forme attendue: <b>${target.waveform}</b> | Forme actuelle: <b>${wf}</b> ${okWf ? "✅" : "❌"}
+      </div>
+
+      <hr style="border:0;border-top:1px solid rgba(255,255,255,.2); margin:10px 0;" />
+
+      ${line("f", "Hz", rF)}
+      ${line("Û", "V",  rA)}
+      ${line("U0", "V", rO)}
+
+      <hr style="border:0;border-top:1px solid rgba(255,255,255,.2); margin:10px 0;" />
+
+      <div style="font-weight:900;font-size:18px;">
+        ${okAll ? "🎉 VALIDÉ !" : "⏳ Encore un petit réglage…"}
+      </div>
+      <div style="opacity:.85;margin-top:4px;">
+        (Plage acceptée = [cible - tol ; cible + tol])
+      </div>
+    `;
+  }
+
+  setInterval(render, 200);
+  render();
+});
+</script>
+
+
+
+
+<!-- write your code here -->
+</head>
+<body onload="init();" style="margin:0px;">
+	<div id="animation_container" style="background-color:rgba(255, 255, 255, 1.00); width:1280px; height:640px">
+		<canvas id="canvas" width="1280" height="640" style="position: absolute; display: none; background-color:rgba(255, 255, 255, 1.00);"></canvas>
+		<div id="dom_overlay_container" style="pointer-events:none; overflow:hidden; width:1280px; height:640px; position: absolute; left: 0px; top: 0px; display: none;">
+		</div>
+	</div>
+    <div id='_preload_div_' style='position:absolute; top:0; left:0; display: inline-block; height:100px; width: 100px; text-align: center;'><img src=images/_preloader.gif style='vertical-align: middle; max-height: 100%'/></div>
+</body>
+
+
+</html>
